@@ -1,0 +1,9 @@
+# Segredos e configuração de cada servidor
+.env
+.env.*
+!.env.example
+
+# Arquivos locais
+*.log
+.DS_Store
+Thumbs.db

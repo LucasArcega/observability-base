@@ -1,0 +1,182 @@
+# observability-base: Grafana + Loki + Tempo + Prometheus + Alloy.
+#
+# Aplicações no mesmo host entram na rede externa `obs_net` e enviam OTLP para
+# alloy:4317 (gRPC) ou alloy:4318 (HTTP). Logs de todos os containers são lidos
+# pelo Alloy via socket do Docker. Nenhuma porta é publicada no host: o Grafana
+# é exposto pelo Traefik na rede externa `${PROXY_NETWORK}` (padrão tunnel_net).
+#
+# Imagens fixadas por tag + digest (índices multi-arch com linux/amd64 e linux/arm64).
+# Loki e Tempo são distroless e o Alloy não traz wget/curl: sem healthcheck neles;
+# o README mostra como conferir a prontidão de cada um.
+
+name: observability
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  alloy:
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    container_name: observability-alloy
+    # Hostname fixo: vira o label `instance` das métricas do host e do cAdvisor.
+    hostname: observability-alloy
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --stability.level=generally-available
+      - /etc/alloy/config.alloy
+    environment:
+      OBS_ENVIRONMENT: ${OBS_ENVIRONMENT:-production}
+      OBS_HOSTNAME: ${OBS_HOSTNAME:-vps}
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      # Logs e metadados dos containers. Mesmo :ro, o socket dá acesso à API do
+      # Docker: o container não publica portas e fica só na obs_net.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Métricas do host (node exporter embutido) e dos containers (cAdvisor embutido).
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+      - /var/lib/docker:/var/lib/docker:ro
+      # O cAdvisor registra containers Docker via containerd (namespace moby).
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+    # Namespace de cgroup do host: sem isso o cAdvisor só enxerga o próprio container.
+    cgroup: host
+    mem_limit: 512m
+    logging: *logging
+    networks:
+      - obs_net
+    depends_on:
+      loki:
+        condition: service_started
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    container_name: observability-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${METRICS_RETENTION:-15d}
+      - --storage.tsdb.retention.size=${METRICS_RETENTION_SIZE:-8GB}
+      - --web.enable-remote-write-receiver
+      - --web.enable-otlp-receiver
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 640m
+    logging: *logging
+    networks:
+      - obs_net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  loki:
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    container_name: observability-loki
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/loki/loki.yaml
+      - -config.expand-env=true
+    environment:
+      LOGS_RETENTION: ${LOGS_RETENTION:-360h}
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki_data:/loki
+    mem_limit: 384m
+    logging: *logging
+    networks:
+      - obs_net
+
+  tempo:
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
+    container_name: observability-tempo
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/tempo/tempo.yaml
+      - -config.expand-env=true
+    environment:
+      TRACES_RETENTION: ${TRACES_RETENTION:-168h}
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    mem_limit: 384m
+    logging: *logging
+    networks:
+      - obs_net
+
+  grafana:
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    container_name: observability-grafana
+    restart: unless-stopped
+    environment:
+      GRAFANA_HOST: ${GRAFANA_HOST:?Set GRAFANA_HOST in .env}
+      GRAFANA_PROTOCOL: ${GRAFANA_PROTOCOL:-https}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_SECURITY_COOKIE_SECURE: ${GRAFANA_COOKIE_SECURE:-true}
+      GF_PATHS_CONFIG: /etc/grafana/grafana.ini
+    volumes:
+      - ./grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    mem_limit: 384m
+    logging: *logging
+    networks:
+      - obs_net
+      - proxy
+    depends_on:
+      loki:
+        condition: service_started
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${PROXY_NETWORK:-tunnel_net}"
+      - "traefik.http.routers.observability-grafana.rule=Host(`${GRAFANA_HOST}`)"
+      - "traefik.http.routers.observability-grafana.entrypoints=${TRAEFIK_ENTRYPOINT:-web}"
+      - "traefik.http.services.observability-grafana.loadbalancer.server.port=3000"
+
+volumes:
+  alloy_data:
+    name: observability_alloy_data
+  prometheus_data:
+    name: observability_prometheus_data
+  loki_data:
+    name: observability_loki_data
+  tempo_data:
+    name: observability_tempo_data
+  grafana_data:
+    name: observability_grafana_data
+
+networks:
+  obs_net:
+    external: true
+    name: obs_net
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-tunnel_net}

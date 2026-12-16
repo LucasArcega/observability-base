@@ -1,0 +1,26 @@
+# As métricas chegam pelo Alloy (remote write) e pelo receptor OTLP.
+# O Prometheus só faz scrape de si mesmo.
+
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+storage:
+  tsdb:
+    # Lotes OTLP e remote write podem chegar um pouco fora de ordem.
+    out_of_order_time_window: 30m
+
+otlp:
+  # Atributos de recurso que viram labels (o resto fica em target_info).
+  promote_resource_attributes:
+    - service.name
+    - service.namespace
+    - service.version
+    - deployment.environment
+    - deployment.environment.name
+  keep_identifying_resource_attributes: true
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]

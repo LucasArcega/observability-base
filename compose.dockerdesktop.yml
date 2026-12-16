@@ -1,0 +1,17 @@
+# Override para testar no Docker Desktop (Windows/macOS). Não use no servidor.
+# / não é shared mount no Docker Desktop (sem rslave) e o Grafana fica em http://127.0.0.1:3301.
+services:
+  alloy:
+    volumes: !override
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      # O cAdvisor registra containers Docker via containerd (namespace moby).
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+  grafana:
+    ports:
+      - "127.0.0.1:3301:3000"

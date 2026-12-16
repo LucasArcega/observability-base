@@ -1,0 +1,33 @@
+# Tempo monolítico com armazenamento em disco local.
+# Só o Alloy envia traces (OTLP gRPC na obs_net).
+
+stream_over_http_enabled: true
+
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+# Tempo 3 em modo monolítico (-target=all, sem Kafka): a retenção é aplicada
+# pelo backend worker; o valor padrão de todos os tenants fica nos overrides.
+overrides:
+  defaults:
+    compaction:
+      block_retention: ${TRACES_RETENTION}
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+usage_report:
+  reporting_enabled: false

@@ -48,7 +48,9 @@ services:
       - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
     # Namespace de cgroup do host: sem isso o cAdvisor só enxerga o próprio container.
     cgroup: host
-    mem_limit: 512m
+    # Perto do limite o cgroup despeja o page cache e o Alloy relê o disco sem parar
+    # (174 GB lidos em 45 min com 512m). Deixar folga.
+    mem_limit: 1g
     logging: *logging
     networks:
       - obs_net
@@ -136,7 +138,8 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
-    mem_limit: 384m
+    # Com 384m o Grafana 13 ficava sem page cache, o healthcheck estourava e o Traefik tirava a rota (404).
+    mem_limit: 768m
     logging: *logging
     networks:
       - obs_net

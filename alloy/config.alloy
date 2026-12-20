@@ -33,10 +33,12 @@ otelcol.receiver.otlp "apps" {
 
 otelcol.processor.memory_limiter "apps" {
   check_interval = "1s"
-  // Proporcional ao mem_limit do container. Um valor fixo de 400MiB ficava abaixo
-  // do uso normal do Alloy (~450MiB) e ele recusava todo OTLP ("Refusing data").
-  limit_percentage       = 80
-  spike_limit_percentage = 15
+  // Manter abaixo do mem_limit do alloy (1g no docker-compose.yml). Recusa a partir de
+  // limit - spike = 650MiB; GC forçado em 800MiB.
+  // - 400MiB ficava abaixo do uso normal (~330MiB de heap + picos) e recusava todo OTLP.
+  // - limit_percentage NÃO serve: o Alloy calcula sobre a RAM do host (11,9 GB), não do cgroup.
+  limit       = "800MiB"
+  spike_limit = "150MiB"
 
   output {
     metrics = [otelcol.processor.batch.apps.input]

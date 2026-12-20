@@ -136,6 +136,7 @@ loki.process "containers" {
   }
 
   // Formatos, do mais confiável para o menos. Regex sem match não faz nada.
+  // Níveis do winston (Node): http -> info, verbose -> debug, silly -> trace.
   // JSON: {"level":"info",...}
   stage.json {
     expressions = {
@@ -171,9 +172,9 @@ loki.process "containers" {
     template = `{{- $l := "" -}}
 {{- if .json_level }}{{ $l = .json_level }}{{ else if .dotnet_level }}{{ $l = .dotnet_level }}{{ else if .kv_level }}{{ $l = .kv_level }}{{ else if .code_level }}{{ $l = .code_level }}{{ else if .word_level }}{{ $l = .word_level }}{{ end -}}
 {{- $l = ToLower (print $l) -}}
-{{- if or (eq $l "trce") (eq $l "trc") (eq $l "trace") }}trace
-{{- else if or (eq $l "dbug") (eq $l "dbg") (eq $l "debug") }}debug
-{{- else if or (eq $l "info") (eq $l "inf") (eq $l "notice") }}info
+{{- if or (eq $l "trce") (eq $l "trc") (eq $l "trace") (eq $l "silly") }}trace
+{{- else if or (eq $l "dbug") (eq $l "dbg") (eq $l "debug") (eq $l "verbose") }}debug
+{{- else if or (eq $l "info") (eq $l "inf") (eq $l "notice") (eq $l "http") }}info
 {{- else if or (eq $l "warn") (eq $l "wrn") (eq $l "warning") }}warn
 {{- else if or (eq $l "error") (eq $l "err") (eq $l "eror") (eq $l "fail") }}error
 {{- else if or (eq $l "crit") (eq $l "critical") (eq $l "fatal") (eq $l "ftl") (eq $l "panic") }}critical

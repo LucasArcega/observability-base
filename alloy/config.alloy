@@ -33,8 +33,10 @@ otelcol.receiver.otlp "apps" {
 
 otelcol.processor.memory_limiter "apps" {
   check_interval = "1s"
-  limit          = "400MiB"
-  spike_limit    = "80MiB"
+  // Proporcional ao mem_limit do container. Um valor fixo de 400MiB ficava abaixo
+  // do uso normal do Alloy (~450MiB) e ele recusava todo OTLP ("Refusing data").
+  limit_percentage       = 80
+  spike_limit_percentage = 15
 
   output {
     metrics = [otelcol.processor.batch.apps.input]
@@ -118,20 +120,62 @@ loki.source.docker "containers" {
   forward_to       = [loki.process.containers.receiver]
 }
 
-// Linhas JSON: `level` vira label; `trace_id`/`span_id` vão como structured
-// metadata (ligação log -> trace no Grafana). Linhas que não são JSON passam intactas.
+// 1. Junta linhas de continuação à anterior (mensagem .NET em 2 linhas, stack trace).
+// 2. Descobre o nível pelo formato da linha e grava no label `level`
+//    (trace, debug, info, warn, error, critical). Sem nível reconhecido, fica sem label.
+// 3. `trace_id`/`span_id` de linhas JSON vão como structured metadata (log -> trace).
 loki.process "containers" {
+  // Linha que começa com espaço/tab continua a anterior. O estado é por stream
+  // (container + stdout/stderr), então containers não se misturam.
+  stage.multiline {
+    firstline     = "^\\S"
+    max_wait_time = "3s"
+    max_lines     = 200
+  }
+
+  // Formatos, do mais confiável para o menos. Regex sem match não faz nada.
+  // JSON: {"level":"info",...}
   stage.json {
     expressions = {
-      level    = "level",
-      trace_id = "trace_id",
-      span_id  = "span_id",
+      json_level = "level",
+      trace_id   = "trace_id",
+      span_id    = "span_id",
     }
+  }
+
+  // .NET console: "info: Categoria[0]", "fail: ...", "crit: ..."
+  stage.regex {
+    expression = "^(?P<dotnet_level>trce|dbug|info|warn|fail|crit): "
+  }
+
+  // logfmt: level=warn (Grafana, Loki, Prometheus, Tempo, Alloy)
+  stage.regex {
+    expression = "(?:^|\\s)(?:level|lvl|severity)=\"?(?P<kv_level>[A-Za-z]+)"
+  }
+
+  // Código de 3 letras, com ou sem cor ANSI: cloudflared, Traefik, Portainer, Seq "[02:13:00 INF]"
+  stage.regex {
+    expression = "^.{0,48}?(?:^|[^A-Za-z]|\\x1b\\[[0-9;]*m)(?P<code_level>TRC|DBG|INF|WRN|ERR|FTL)(?:[^A-Za-z]|$)"
+  }
+
+  // Palavra no começo da linha: Redpanda "INFO", Postgres "WARNING:", RabbitMQ "[warning]",
+  // rdkafka "|FAIL|", nginx "info:". Só nos primeiros 60 caracteres, para não pegar texto da mensagem.
+  stage.regex {
+    expression = "^.{0,60}?(?:^|[^A-Za-z]|\\x1b\\[[0-9;]*m)(?P<word_level>(?i:trace|debug|info|notice|warn|warning|error|fatal|critical|panic|fail))(?:[^A-Za-z]|$)"
   }
 
   stage.template {
     source   = "level"
-    template = "{{ if .Value }}{{ ToLower .Value }}{{ end }}"
+    template = `{{- $l := "" -}}
+{{- if .json_level }}{{ $l = .json_level }}{{ else if .dotnet_level }}{{ $l = .dotnet_level }}{{ else if .kv_level }}{{ $l = .kv_level }}{{ else if .code_level }}{{ $l = .code_level }}{{ else if .word_level }}{{ $l = .word_level }}{{ end -}}
+{{- $l = ToLower (print $l) -}}
+{{- if or (eq $l "trce") (eq $l "trc") (eq $l "trace") }}trace
+{{- else if or (eq $l "dbug") (eq $l "dbg") (eq $l "debug") }}debug
+{{- else if or (eq $l "info") (eq $l "inf") (eq $l "notice") }}info
+{{- else if or (eq $l "warn") (eq $l "wrn") (eq $l "warning") }}warn
+{{- else if or (eq $l "error") (eq $l "err") (eq $l "eror") (eq $l "fail") }}error
+{{- else if or (eq $l "crit") (eq $l "critical") (eq $l "fatal") (eq $l "ftl") (eq $l "panic") }}critical
+{{- end -}}`
   }
 
   stage.labels {

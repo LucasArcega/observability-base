@@ -28,13 +28,13 @@ Este repositório não guarda nenhum dado de ambiente (hostname, IP, senha, e-ma
 - **Nenhuma porta é publicada no host.** Só o Grafana entra na rede do proxy (`PROXY_NETWORK`), com labels do Traefik.
 - **Os logs de todos os containers chegam sem mudar as aplicações.** Linhas em JSON com `level` e `trace_id` ganham filtro por nível e link direto para o trace.
 
-Retenção padrão: 15 dias de métricas (teto de 8 GB) e logs, 7 dias de traces. A soma dos limites de memória é de cerca de 2,3 GB.
+Retenção padrão: 15 dias de métricas (teto de 8 GB) e logs, 7 dias de traces. A soma dos limites de memória é de 3200 MiB.
 
 ## Requisitos
 
 - Linux com Docker Engine e Compose v2.24 ou mais novo. As imagens têm `linux/amd64` e `linux/arm64`.
 - Um proxy reverso na rede `PROXY_NETWORK`. O padrão é Traefik em `tunnel_net`, com entrypoint `web`.
-- TLS e autenticação na frente do Grafana. Por exemplo, Cloudflare Tunnel com Cloudflare Access.
+- TLS na frente do Grafana. Por exemplo, Cloudflare Tunnel.
 
 ## Instalação no servidor
 
@@ -53,11 +53,11 @@ docker compose ps
 
 Na primeira subida, o Alloy lê todo o histórico de log dos containers. O Loki recusa linhas com mais de 7 dias (`timestamp too old` no log do Alloy). Esse erro é esperado e para sozinho.
 
-### Publicar o Grafana (Cloudflare Tunnel + Access)
+### Publicar o Grafana (Cloudflare Tunnel)
 
 1. **Zero Trust → Networks → Tunnels →** túnel do servidor **→ Public hostname**: o `GRAFANA_HOST`, tipo `HTTP`, URL `traefik:80`.
-2. **Zero Trust → Access → Applications → Add → Self-hosted**: domínio igual ao `GRAFANA_HOST` e política *Allow* com os e-mails liberados.
-3. Teste numa janela anônima. Deve aparecer primeiro a tela do Access e depois o login do Grafana.
+2. Teste numa janela anônima. Deve aparecer o login do Grafana.
+3. Opcional: uma camada extra de autenticação com **Zero Trust → Access → Applications → Add → Self-hosted**, no mesmo domínio.
 4. Depois do primeiro login, crie uma conta nominal de administrador e troque a senha do `admin`, ou desative essa conta.
 
 ### Conferir
@@ -130,7 +130,7 @@ Depois, em Explore → Tempo, procure por `service.name = teste-otlp`.
 
 - O Alloy monta o socket do Docker e o do containerd, mesmo `:ro`. Esses sockets dão controle total do daemon a quem dominar o container. Por isso ele usa imagem oficial fixada por digest, não publica portas e fica só na `obs_net`. Sem esses sockets não há logs com nomes de serviço nem métricas por container.
 - Loki, Tempo e Prometheus não têm autenticação e não devem ser expostos. Só a `obs_net` os alcança.
-- O Grafana não aceita cadastro nem acesso anônimo. A proteção de fora fica no proxy (Cloudflare Access ou equivalente).
+- O Grafana não aceita cadastro nem acesso anônimo. O endereço é público, então use uma senha de administrador forte. O Cloudflare Access ou equivalente é uma camada opcional.
 
 ## Teste local (Docker Desktop)
 
